@@ -46,6 +46,8 @@ python pipeline/check_setup.py --weights <folder> --download    # about 5 GB, sk
 python pipeline/check_setup.py --weights <folder>               # only checks: packages, files, checksums
 ```
 
+The first download that fails ends the run, with a message that says why. CytoFormer comes first, so without access to it nothing else is loaded. After an interruption, run the same command again: it only loads the rest.
+
 Without a weights folder: `python pipeline/check_setup.py --download` puts IGNITE into `data/ignite`, and CytoFormer and NuLite into the Hugging Face cache.
 
 | | Source | Size | Licence |
@@ -69,7 +71,7 @@ OpenSlide has to be able to read the slide, and the file has to contain the pixe
 | `--tumour-cut <value>` | cut-off between tumour and healthy epithelium, between 0 and 1, default 0.0012, see [below](#important-the-tumour-cut-off) |
 | `--crop <file>` | JSON with `x0`, `y0`, `w`, `h` in level-0 pixels: only this part of the slide is predicted, for example the part that the mIF covers. Needs its own `--out` folder, see below |
 | `--fast` | not the default: uses only IGNITE's outline and scores one nucleus per 30 µm inside it. Faster, but misses more healthy epithelium. Needs its own `--out` folder, see below |
-| `--redo` | does not reuse the saved nuclei and IGNITE map |
+| `--redo` | does not reuse the saved nuclei and IGNITE map, computes everything again and replaces the old results |
 | `--readers <n>` | threads that read the slide, default 4 |
 | `--batch-size <n>` | nuclei per CytoFormer batch, default 64 on CUDA, otherwise 16. NuLite gets a quarter of it. Smaller if the GPU memory is not enough |
 | `--device <name>` | `cuda`, `mps` (Mac) or `cpu`; default: the first of these that is there |
@@ -84,7 +86,9 @@ OpenSlide has to be able to read the slide, and the file has to contain the pixe
 
 The nuclei and the IGNITE map are the slow part. If they are there, a second run only draws the regions again (12 s, no GPU, no weights, same result). A new cut-off can so be applied to finished slides.
 
-**Another `--crop` or `--fast` setting needs another `--out` folder.** In the same folder the script deletes the saved nuclei, computes everything again and overwrites the old results, without a warning.
+**Another `--crop` or `--fast` setting needs another `--out` folder.** In the same folder the script stops and changes nothing, because the saved results can be hours of work. `--redo` replaces them. It also stops if any other result of the slide (nuclei, GeoJSON or summary) is there without the IGNITE map, because the map says which setting they belong to.
+
+Before the script computes or deletes anything, it makes sure that all three models are there. If one is missing, it stops and names the command that downloads it. Without `--weights`, it first tries to download CytoFormer and NuLite itself.
 
 ## Moving the regions to the mIF
 

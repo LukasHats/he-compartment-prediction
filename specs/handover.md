@@ -63,6 +63,7 @@ Accepted by the user on 2026-12-30. Checks 1 to 9 passed for the executor. The r
 | 2026-12-29 | Everyone downloads the weights themselves with their own Hugging Face token; no shared folder, no weights in the image. `cytoformer.py` stays as our own wrapper. An email to the CytoFormer authors is optional and holds nothing up |
 | 2026-12-29 | Slides whose mIF is already processed are predicted and registered with the containers, not with conda, so that they equal new samples |
 | 2026-12-30 | The default cut-off stays 0.0012. 0.0006 was considered again: on the finished regions of 31 slides, tumour in a healthy region 5.9% instead of 7.8%, healthy epithelium found 93.6% instead of 94.9%, healthy called tumour 5.1% instead of 3.9% |
+| 2026-12-30 | `geojson_to_mif.py` runs in the VALIS container as its own step after registration and prediction, and moves next to `run_valis.py` when that is ported to `tspc`. Until then it stays here unchanged |
 
 **Still the user's:** when the repository becomes public, the licence of our code, decision 6.
 
@@ -82,7 +83,7 @@ Accepted by the user on 2026-12-30. Checks 1 to 9 passed for the executor. The r
 
 The VALIS session was told on 2026-12-30:
 
-- **How the H&E gets into tspc is not decided.** The plan was a column in the sample sheet, but the user is not sure about it. Registration and prediction need the same H&E path per sample. Nobody adds the column before the user decides.
+- **How the H&E gets into tspc:** as a new column `he` in the sample sheet, added only when that part of the pipeline is built (user, 2026-12-30, noted by the VALIS session). Registration and prediction need the same H&E path per sample.
 - All already processed samples are to run through the containers, as the user had planned. Whether that includes the 22 with an accepted registration from the old setup is confirmed in the VALIS session. Proposal: compare the new errors with the old ones.
 - `geojson_to_mif.py` runs in the VALIS container and reads `best_run.json`, `run_settings.json`, the crop file and the registrar pickle of a sample. It was never run on a real cropped or mirrored registration, nor on a pickle of the VALIS fork.
 

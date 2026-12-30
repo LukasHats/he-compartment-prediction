@@ -1,6 +1,6 @@
 # Spec: script options and container for the H&E prediction
 
-Status: APPROVED by the user on 2026-12-29, all three decisions as proposed. **Stage 1 is done and accepted by the user (2026-12-30), commit `0e4efce` of `he_toolbox`, pushed.** Next: stage 1b, see `handover.md`. Stage 2 changed on 2026-12-29 (CUDA image and publishing, agreed by the user in a side chat); decisions 4 and 5 settled the same day: the prediction gets its own private repository `he-compartment-prediction` (new stage 1b). Open: decision 6, needed before the first publish.
+Status: APPROVED by the user on 2026-12-29, all three decisions as proposed. **Stage 1 is done and accepted by the user (2026-12-30), commit `0e4efce` of `he_toolbox`, pushed.** **Stage 1b is done and pushed (2026-12-30), commit `66efd1b`.** The fixes in `safe-runs.md` are done (2026-12-30). Next: stage 2. Stage 2 changed on 2026-12-29 (CUDA image and publishing, agreed by the user in a side chat); decisions 4 and 5 settled the same day: the prediction gets its own private repository `he-compartment-prediction` (new stage 1b). Open: decision 6, needed before the first publish.
 
 `he_toolbox` is public and `he-compartment-prediction` may become public later: no sample names, local paths or personal details in this file or in anything it produces for either repository.
 
@@ -66,7 +66,7 @@ They only make the points above exact and change no decision. `TB` is explained 
 - **Results** of the checks: `outputs/stage1b/`, folders A, B and C, with a `REPORT.md` and logs.
 - **Not in this step:** the three points in `check_setup.py`, and any commit.
 
-**Open questions from the review (2026-12-30), for the user.** The approved results contain the same behaviour, the copy changed nothing.
+**Open questions from the review (2026-12-30), for the user.** 1 is now in `safe-runs.md`. 2 goes to the VALIS session together with the script (user, 2026-12-30). 3 is part of the method, no change is proposed. The approved results contain the same behaviour, the copy changed nothing.
 
 1. **`--redo` can lose results.** `predict_he.py` deletes the saved nuclei before it loads the models. If a model is missing and `--weights` is not used, it then crashes, and the nuclei are gone. This holds for all three models: NuLite and CytoFormer are only loaded after IGNITE has finished. The same deletion happens without a warning when a finished slide is run again with another `--crop` or `--fast` into the same folder. Proposal: make sure that all three models are there before anything is deleted, and stop if the folder holds results of another `--crop` or `--fast`, unless `--redo` is given.
 2. **`geojson_to_mif.py` does not check that the mIF is the reference image** of the registration. With the H&E as reference it ends normally with wrong coordinates (shown with a simulated registrar). Proposal: stop if the image that is not the reference is not the H&E. Its name has to be the file stem of the crop JSON if only a part was registered (`<slide>_autocrop`), otherwise the name of the slide. VALIS also stores whether an image is RGB, which could be a second check. To be tested on a real cropped registration.
@@ -187,7 +187,7 @@ The slides whose mIF is already processed are predicted and registered **with th
 
 ## For the Nextflow module (user, 2026-12-29; its own spec later)
 
-- Only one session at a time changes `tspc`. How the H&E gets into the pipeline is open: the plan was a column in the sample sheet, added by the VALIS session, but the user is not sure about it (2026-12-30).
+- Only one session at a time changes `tspc`. The H&E comes in as a new column `he` in the sample sheet, added only when that part of the pipeline is built (user, 2026-12-30, noted by the VALIS session).
 - **Weights are per person.** Everyone who uses the pipeline downloads them on the first run into a folder of their own, with their own token, after accepting the CytoFormer terms. There is no shared group folder, and the image holds no weights. Later runs reuse the files and need no token.
 - The token is a Nextflow secret (`HF_TOKEN`) that only the download step gets.
 - Without a token or without access the run stops with a message that names the CytoFormer model page, before the other models are downloaded: files of a failed step are not kept.

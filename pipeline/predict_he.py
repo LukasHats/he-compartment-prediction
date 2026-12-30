@@ -23,6 +23,7 @@ Output in --out:
   <slide>_summary.json  settings, mm² per class, minutes per step
 The nuclei and the IGNITE map are the slow part. If they are there, only the regions are drawn again, in seconds and
 without a GPU and without weights: this is how a new --tumour-cut is applied to finished slides. --redo starts from zero.
+If they were made with another --crop or --fast, the script stops: use another --out, or --redo.
 """
 
 import argparse
@@ -40,7 +41,7 @@ from ignite_model import default_device, load_models
 from ignite_slide import segment
 from nuclei import NULITE_CLASSES, STEP, cells_in_tiles, load_nulite
 from slide import MAP_MPP, NAMES, OUTPUT_NAME, Slide, for_export, write_geojson
-from weights import missing
+from weights import HUB, hub_file, missing
 
 ROOT = Path(__file__).resolve().parents[1]
 FAST_UM = 30
@@ -65,6 +66,20 @@ def write(path, save):
     with open(temporary, "wb") as f:
         save(f)
     temporary.replace(path)
+
+
+def need_models(weights):
+    """Stops if a model is missing. Without --weights, CytoFormer and NuLite are loaded into the Hugging Face cache here."""
+    folder = weights or ROOT / "data"
+    command = shlex.join(["python", str(Path(__file__).with_name("check_setup.py")), *(["--weights", str(weights)] if weights else []), "--download"])
+    absent = [file for file in missing(folder) if weights or file.startswith("ignite/")]
+    if absent:
+        sys.exit(f"not in {folder}: {', '.join(absent)}\ndownload with: {command}")
+    for name in () if weights else HUB:
+        try:
+            hub_file(name)
+        except Exception as error:
+            sys.exit(f"{name} is not in the Hugging Face cache and was not downloaded ({type(error).__name__}: {error})\ndownload with: {command}")
 
 
 def tiles_with(mask):
@@ -113,9 +128,11 @@ def main():
     mode = json.dumps({"crop": box and [box[k] for k in ("x0", "y0", "w", "h")], "fast": args.fast})
     saved = None if args.redo or not file("_ignite.npz").exists() else np.load(file("_ignite.npz"))
     same = saved is not None and str(saved["mode"]) == mode
-    if args.weights and not (same and file("_nuclei.csv").exists()) and missing(args.weights):
-        command = shlex.join(["python", str(Path(__file__).with_name("check_setup.py")), "--weights", str(args.weights), "--download"])
-        sys.exit(f"not in {args.weights}: {', '.join(missing(args.weights))}\ndownload with: {command}")
+    if not (args.redo or same) and (saved is not None or any(file(e).exists() for e in ("_nuclei.csv", ".geojson", "_summary.json"))):
+        why = f"with another --crop or --fast (there: {saved['mode']}, now: {mode})" if saved is not None else "but no IGNITE map, so their --crop and --fast are not known"
+        sys.exit(f"{args.out} has saved results of this slide {why}. Nothing was changed.\nUse another --out, or --redo to replace them")
+    if not (same and file("_nuclei.csv").exists()):
+        need_models(args.weights)
     args.out.mkdir(parents=True, exist_ok=True)
 
     slide = Slide({"slide_path": args.slide})
@@ -135,10 +152,10 @@ def main():
         ignite = saved["labels"]
         print("IGNITE map reused", flush=True)
     else:
-        file("_nuclei.csv").unlink(missing_ok=True)
         models = load_models((args.weights or ROOT / "data") / "ignite", device=args.device)
         ignite = segment(slide, [m if args.device == "cpu" else m.half() for m in models], tuned=True)
         del models
+        file("_nuclei.csv").unlink(missing_ok=True)  # not earlier, a run that fails keeps the old results; not later, a new map never lies next to old nuclei
         write(file("_ignite.npz"), lambda f: np.savez_compressed(f, labels=ignite, mode=mode))
         finished("ignite")
     ignite_epithelium = np.isin(ignite, IGNITE_EPITHELIUM) & slide.tissue

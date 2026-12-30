@@ -1,6 +1,6 @@
 # Spec: no lost results, no silent errors
 
-Status: APPROVED by the user on 2026-12-30, without the part on `geojson_to_mif.py`, which goes to the VALIS session (see "Not here"). **Done on 2026-12-30, see "Result"; not yet accepted by the user.** It comes after stage 1b and before stage 2 of `pipeline-container.md`. `TB` is explained in `handover.md`.
+Status: APPROVED by the user on 2026-12-30, without the part on `geojson_to_mif.py`, which goes to the VALIS session (see "Not here"). **Done and pushed on 2026-12-30, commit `438afb3`, see "Result".** It comes after stage 1b and before stage 2 of `pipeline-container.md`. `TB` is explained in `handover.md`.
 
 ## Goal
 

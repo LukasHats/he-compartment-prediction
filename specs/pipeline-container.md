@@ -1,6 +1,6 @@
 # Spec: script options and container for the H&E prediction
 
-Status: APPROVED by the user on 2026-12-29, all three decisions as proposed. **Stage 1 is done and accepted by the user (2026-12-30), commit `0e4efce` of `he_toolbox`, pushed.** **Stage 1b is done and pushed (2026-12-30), commit `66efd1b`.** The fixes in `safe-runs.md` are done (2026-12-30). Next: stage 2. Stage 2 changed on 2026-12-29 (CUDA image and publishing, agreed by the user in a side chat); decisions 4 and 5 settled the same day: the prediction gets its own private repository `he-compartment-prediction` (new stage 1b). Open: decision 6, needed before the first publish.
+Status: APPROVED by the user on 2026-12-29, all three decisions as proposed. **Stage 1 is done and accepted by the user (2026-12-30), commit `0e4efce` of `he_toolbox`, pushed.** **Stage 1b is done and pushed (2026-12-30), commit `66efd1b`.** The fixes in `safe-runs.md` are done and pushed (2026-12-30), commit `438afb3`. **Stage 2a (container on the Mac) passed all its checks on 2026-12-30, see "Result of stage 2a".** Next: stage 2b, the workflow on GitHub. Stage 2 changed on 2026-12-29 (CUDA image and publishing, agreed by the user in a side chat); decisions 4 and 5 settled the same day: the prediction gets its own private repository `he-compartment-prediction` (new stage 1b). Open: decision 6, needed before the first publish.
 
 `he_toolbox` is public and `he-compartment-prediction` may become public later: no sample names, local paths or personal details in this file or in anything it produces for either repository.
 
@@ -83,6 +83,31 @@ In the repository `he-compartment-prediction`.
 11. One recipe, two images: a build argument selects CPU or CUDA 12.6 (torch 2.10.0 `cu126`). Both have the same package versions apart from the CUDA build of torch and torchvision.
 12. A GitHub Actions workflow builds both images for linux/amd64 and publishes them to ghcr.io under the user's own GitHub account, with GitHub's built-in token. It only starts by hand, so a push alone never publishes. It does not publish if one of its checks fails.
 13. The first images get a test tag (`0.1.0-rc1-cpu`, `0.1.0-rc1-cuda`). A final tag is only given after one slide ran correctly on a Helix GPU (stage 3).
+
+#### Details for stage 2a (2026-12-30, orchestrator)
+
+They only make the points above exact and change no decision.
+
+- **Files:** `container/` with the recipe, the full list of pinned packages, and one small script that does checks 15, 16 and 18 on an image, so that the workflow of 2b can use the same script. A section "Container" in `README.md`. The code in `pipeline/` does not change. If it has to, the executor stops and reports.
+- **The workflow file** is not part of 2a. It comes with 2b, because it can only be tested on GitHub.
+- **A builder of our own.** The shared builder of Docker keeps only 20 GB of cache, and the VALIS session already uses 24 GB (2026-12-30). A normal build of ours could make Docker delete their cache by itself. So everything is built with a separate builder with the name `he-compartment-prediction` (driver `docker-container`), and the finished image is loaded into Docker.
+- **Base images** are pinned by their digest.
+- **Memory:** Docker has 25 GB, one VALIS test needs about 18 GB. Our containers run with `--memory 8g`, so that at worst ours is stopped and not theirs. 8 GB are enough for everything except IGNITE, which needs about 18 GB on the CPU of the Mac (in the container it was 14 GB). So the full run of check 14 gets 20 GB, starts only when no VALIS container is running, and is stopped if one starts while it needs that much.
+- **Code for the checks:** `pipeline/` at commit `438afb3`.
+- **Results** go to `outputs/stage2a/`. `REPORT.md` there is brought up to date after every check, so that the work can be stopped at any time and continued by someone else.
+
+#### Result of stage 2a (2026-12-30)
+
+Checks 10 to 16 passed. The review found three gaps in `container/check_image.py`, all fixed, and the second review was clean. The orchestrator repeated 12 to 16. The evidence is in `outputs/stage2a/`.
+
+- **The CPU image** is 1.51 GB, with 55 pinned packages. Regions of A, B and C: 459, 1,534 and 945, all equal.
+- **Check 14:** the box of B in full gives the same 567 nuclei and 29 regions in the container as on the Mac CPU, with the same class on all 31,823 tissue pixels. The largest difference in the tumour share of a nucleus is 0.000076. Against the GPU of the Mac 99.8% of the pixels are the same, and 2 of 567 nuclei change the side of the cut-off.
+- **Not tested:** the CUDA image (only its package list), linux/amd64, Apptainer, a whole slide from start to finish.
+
+**For 2b:**
+
+- `check_image.py` writes a second full copy of the image to the disk. For the CUDA image this may be too much for a GitHub machine.
+- The repository is private, so the builds count against the free minutes of the account.
 
 ## What must stay the same
 

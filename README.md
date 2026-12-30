@@ -90,6 +90,39 @@ The nuclei and the IGNITE map are the slow part. If they are there, a second run
 
 Before the script computes or deletes anything, it makes sure that all three models are there. If one is missing, it stops and names the command that downloads it. Without `--weights`, it first tries to download CytoFormer and NuLite itself.
 
+## Container
+
+`container/` holds the recipe for an image with Python and all packages. The code and the weights are not in it, they are mounted. **The image is not published yet**, so everyone builds it (Docker, about 5 minutes for the CPU image):
+
+```bash
+docker build --build-arg TORCH=cpu -t he-compartment-prediction:0.1.0-dev-cpu container      # 1.5 GB
+docker build --build-arg TORCH=cu126 -t he-compartment-prediction:0.1.0-dev-cuda container   # CUDA 12.6, only linux/amd64
+python container/check_image.py he-compartment-prediction:0.1.0-dev-cpu                      # packages, versions, nothing of ours inside
+```
+
+The CUDA image only exists for linux/amd64. On a Mac with an ARM chip, add `--platform linux/amd64` to its `docker build`.
+
+Run it, without internet and with everything read-only except `/tmp` and the output folder:
+
+```bash
+docker run --rm --network none --read-only --tmpfs /tmp -e HOME=/tmp --user "$(id -u):$(id -g)" \
+    -v <repository>/pipeline:/code:ro -v <weights>:/weights:ro -v <slides>:/slides:ro -v <out>:/out he-compartment-prediction:0.1.0-dev-cpu \
+    python /code/predict_he.py /slides/slide.ndpi --out /out --weights /weights --device cpu
+```
+
+With an NVIDIA GPU (**not tested yet**): the `-cuda` image, `--gpus all` and `--device cuda`. Without `--device cuda`, the script uses the CPU without a warning if it does not find the GPU. Docker needs the NVIDIA Container Toolkit for it.
+
+```bash
+docker run --rm --gpus all --network none --read-only --tmpfs /tmp -e HOME=/tmp --user "$(id -u):$(id -g)" \
+    -v <repository>/pipeline:/code:ro -v <weights>:/weights:ro -v <slides>:/slides:ro -v <out>:/out he-compartment-prediction:0.1.0-dev-cuda \
+    python /code/predict_he.py /slides/slide.ndpi --out /out --weights /weights --device cuda
+```
+
+- All paths have to be absolute, and `<out>` has to exist. A file for `--crop` has to lie in a mounted folder.
+- The CPU image is for small boxes, and for drawing the regions again from saved nuclei. On a Mac it scored about 0.8 nuclei/s. IGNITE needs about 14 GB of memory in the container on the CPU (about 18 GB on the Mac without one), so give Docker more than 14 GB, better 20.
+- All packages are pinned in the lists in `container/`. If `pipeline/requirements.txt` changes, they have to be made again.
+- **Not tested yet:** the CUDA image (never built, only its package list was checked), Apptainer, linux/amd64, and a whole slide from start to finish. Tested on a Mac (linux/arm64): a small box of biopsy B gave the same nuclei and regions as on the CPU of the Mac without a container.
+
 ## Moving the regions to the mIF
 
 In the VALIS environment, with the registration that VALIS saved:
@@ -175,7 +208,7 @@ Three whole biopsies, share of the annotated area with the right name. No health
 - **Necrosis:** one of the 8 slides is missed completely. Some fibrin is called necrosis, and loose cells next to the tissue often are.
 - **The epithelium regions are 10 µm broader on purpose.** 10% instead of 1% of the nuclei in annotated stroma lie inside one. This matters if immune cells are compared between tumour and stroma.
 - **The cut-off and the settings were chosen on the same slides** that the numbers come from.
-- **Not tested:** CUDA, SLURM, Linux, and a whole slide from start to finish with this version of the code. On the Mac, the regions of biopsies A, B and C were drawn again from saved nuclei, and a small box was predicted in full. Both gave the same result as before.
+- **Not tested:** CUDA, SLURM, linux/amd64, and a whole slide from start to finish with this version of the code. On the Mac, the regions of biopsies A, B and C were drawn again from saved nuclei, and a small box was predicted in full. Both gave the same result as before. Linux was only tested on linux/arm64, in the [container](#container) on the Mac.
 
 ## Where the evidence is
 

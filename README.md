@@ -1,2 +1,182 @@
-# he-compartment-prediction
-PRedicting compartments and cells from routine he_images for NSCLC
+# H&E → tissue regions, for lung cancer (NSCLC)
+
+One H&E slide in, one GeoJSON file with tissue regions out: carcinoma, healthy epithelium, alveolar tissue, stroma, necrosis and more. A second script moves the regions to a registered mIF image of the neighbouring section.
+
+**Before you use it**
+- **Lung only.** IGNITE is a lung model, and we use the lung part of CytoFormer.
+- **The regions are tissue classes.** `carcinoma` is not the hand-drawn `tumor` region of the mIF analysis, see [below](#carcinoma-is-not-the-hand-drawn-tumor).
+- **Another cohort, scanner or stain:** check the [tumour cut-off](#important-the-tumour-cut-off) first.
+- **Non-commercial research only**, because of the licences of the [weights](#weights).
+
+## How it works
+
+1. **IGNITE** segments the tissue (stroma, necrosis, alveolar tissue, muscle, ...).
+2. **NuLite** finds the nuclei. Only their positions are used.
+3. **CytoFormer** scores every nucleus: tumour, healthy epithelium or other.
+4. Everything is put together:
+   - **Epithelium** is what either the nuclei or IGNITE outline as epithelium. IGNITE's epithelium is ignored where over 30% of the nuclei are cartilage cells.
+   - **Tumour or healthy:** the nuclei decide, averaged over the neighbourhood, so single mislabelled nuclei are outvoted. An area is only healthy if a narrower average does not clearly say tumour. This is the guard against the dangerous error, tumour called healthy.
+   - **All other classes** come from IGNITE, with two adjustments: more weight for alveolar tissue, and necrosis that is probably blood clot becomes `blood`. The nuclei never overwrite IGNITE's necrosis and blood.
+   - **At the end** the finished epithelium grows by 10 µm, so that it still fits on the next section. This spares necrosis, but can cover a thin edge of blood.
+
+`pipeline/cytoformer.py` is our own small wrapper. The network and its weights are the work of the CytoFormer authors: https://huggingface.co/zhihuanglab/CytoFormer
+
+## Installation
+
+Python 3.11, in an environment of its own:
+
+```bash
+pip install -r pipeline/requirements.txt
+```
+
+VALIS is only needed for `geojson_to_mif.py`. It stays in its own environment, the two only share files.
+
+**GPU:** needed for whole slides. CytoFormer is the slow part: about 9 nuclei/s on an M3 Pro.
+
+## Weights
+
+The weights are not part of this repository. **CytoFormer must not be passed on to others** (see the terms on its model page), so there is no shared weights folder. Everyone downloads their own copy, with their own Hugging Face account:
+
+1. Accept the CytoFormer terms on the [model page](https://huggingface.co/zhihuanglab/CytoFormer) and wait for access.
+2. Run `hf auth login` once with a *read* token, or set `HF_TOKEN`. **Never write the token into a file of this repository.** It is only needed for the download.
+3. Download, where there is internet:
+
+```bash
+python pipeline/check_setup.py --weights <folder> --download    # about 5 GB, skips what is there
+python pipeline/check_setup.py --weights <folder>               # only checks: packages, files, checksums
+```
+
+Without a weights folder: `python pipeline/check_setup.py --download` puts IGNITE into `data/ignite`, and CytoFormer and NuLite into the Hugging Face cache.
+
+| | Source | Size | Licence |
+|---|---|---|---|
+| CytoFormer | [Hugging Face](https://huggingface.co/zhihuanglab/CytoFormer), **access has to be granted** | 2.5 GB | Penn Academic Software License, non-commercial research |
+| NuLite | Hugging Face, open | 0.2 GB | Apache 2.0 / CC BY-NC-SA 4.0 |
+| IGNITE | [Zenodo 15674785](https://zenodo.org/records/15674785), open | 2.1 GB | none stated for the weights; dataset CC BY-NC-SA 4.0 |
+
+## Prediction
+
+```bash
+python pipeline/predict_he.py slide.ndpi --out predictions --weights <folder>
+```
+
+OpenSlide has to be able to read the slide, and the file has to contain the pixel size. Otherwise the script stops with an error.
+
+| Option | Meaning |
+|---|---|
+| `--out <folder>` | where the results go, required |
+| `--weights <folder>` | all three models come from this folder, without internet and without writing into it. Without the option: Hugging Face cache and `data/ignite` |
+| `--tumour-cut <value>` | cut-off between tumour and healthy epithelium, between 0 and 1, default 0.0012, see [below](#important-the-tumour-cut-off) |
+| `--crop <file>` | JSON with `x0`, `y0`, `w`, `h` in level-0 pixels: only this part of the slide is predicted, for example the part that the mIF covers. Needs its own `--out` folder, see below |
+| `--fast` | not the default: uses only IGNITE's outline and scores one nucleus per 30 µm inside it. Faster, but misses more healthy epithelium. Needs its own `--out` folder, see below |
+| `--redo` | does not reuse the saved nuclei and IGNITE map |
+| `--readers <n>` | threads that read the slide, default 4 |
+| `--batch-size <n>` | nuclei per CytoFormer batch, default 64 on CUDA, otherwise 16. NuLite gets a quarter of it. Smaller if the GPU memory is not enough |
+| `--device <name>` | `cuda`, `mps` (Mac) or `cpu`; default: the first of these that is there |
+
+**Output**
+- `<slide>.geojson`: one annotation per region, in level-0 pixels of the whole H&E slide (also with `--crop`). Opens in QuPath.
+- `<slide>_nuclei.csv`: position and probabilities of every scored nucleus.
+- `<slide>_ignite.npz`: IGNITE's label map.
+- `<slide>_summary.json`: settings (with the tumour cut-off), mm² per class, minutes per step.
+
+**Names of the regions:** `carcinoma`, `healthy_epithelial`, `healthy_alveolar`, `stroma`, `lymphatic_stroma`, `macrophages`, `necrosis`, `blood`, `mucus`, `adipose_tissue`, `cartilage`, `muscle`, `liver`, `keratin`.
+
+The nuclei and the IGNITE map are the slow part. If they are there, a second run only draws the regions again (12 s, no GPU, no weights, same result). A new cut-off can so be applied to finished slides.
+
+**Another `--crop` or `--fast` setting needs another `--out` folder.** In the same folder the script deletes the saved nuclei, computes everything again and overwrites the old results, without a warning.
+
+## Moving the regions to the mIF
+
+In the VALIS environment, with the registration that VALIS saved:
+
+```bash
+python pipeline/geojson_to_mif.py predictions/<slide>.geojson --registrar <file>.pickle --sample <imageid> --out on_mif
+```
+
+**The mIF has to be the reference image of the registration.** The script takes the reference image as the mIF and does not check it: with the H&E as reference, the coordinates are wrong and there is no error.
+
+| Option | Meaning |
+|---|---|
+| `--out <folder>` | where the results go, required |
+| `--registrar <file>` | registrar pickle of a VALIS run with one H&E and one mIF image. Needs `--sample` |
+| `--registration <folder>` | instead of `--registrar`: the folder of a sample from our script `run_valis.py --variants`. `best_run.json` in it names the right registration |
+| `--sample <name>` | name of the output, the `imageid` of the mIF cells. Default with `--registration`: the name of the folder |
+| `--crop <file>` | with `--registrar`, if only a part of the H&E was registered: JSON with `x0`, `y0`, `w`, `h`, `mirrored` |
+
+**Output**
+- `<sample>.geojson`: the regions in mIF pixels. Opens in QuPath.
+- `<sample>_transfer.json`: the registration that was used and the number of regions.
+
+It stops if the sample has no usable registration or fewer than 20 matches, and with `--registration` also if another H&E was registered.
+
+**Tested on biopsy A:** 458 of 459 regions moved in 12 s, 4 repaired. Cropped and mirrored registrations were only tested with a made-up transform.
+
+## `carcinoma` is not the hand-drawn `tumor`
+
+- The hand-drawn `tumor` and `adjacent_healthy` of the mIF analysis are **regions of interest**: they say which part of the section is analysed, with everything in it.
+- Our `carcinoma` is a **tissue class**: only the tumour nests.
+
+**Never merge the two names, and never rename one into the other.** Do not add `carcinoma` to lists that contain `tumor`. The name of this repository says "compartment", but the regions do not replace the hand-drawn compartments. The predicted classes also cannot tell stroma next to the tumour from stroma in a large healthy piece of tissue.
+
+## Important: the tumour cut-off
+
+CytoFormer as released misses about two thirds of the tumour nuclei on our slides, because it nearly always prefers `Epithelium`. We therefore call epithelium tumour as soon as `p_tumor / (p_tumor + p_Epithelium)` is above **0.0012**. Counted on single nuclei, each with its own score:
+
+| | Tumour nuclei found | Healthy nuclei called tumour |
+|---|---|---|
+| As released | 35% | 0% |
+| With the cut-off | 92% | 7% |
+
+- **One value for the whole cohort.** Tuned per slide, patients can no longer be compared.
+- **Another cohort, scanner or stain: check it first.** This needs [he_toolbox](https://github.com/LukasHats/he_toolbox): annotate some tumour and healthy epithelium on several slides, run its approaches 4 and 5 on them, and choose the value like `best_cut` in [compare.py](https://github.com/LukasHats/he_toolbox/blob/main/common/compare.py) does. The whole script also reads the results of approaches 1, 2 and 7.
+- On our slides, half or double the value changes the result by only about 2 points.
+- The value is printed at the start of every run and saved in `<slide>_summary.json`.
+
+**A higher value is the dangerous direction:** it calls more tumour healthy. A lower value costs healthy epithelium. Here a nucleus counts by the finished region it lies in, so the numbers differ from the table above. Mean of 31 slides:
+
+| Cut-off | Tumour in a healthy region | Healthy epithelium found | Healthy called tumour |
+|---|---|---|---|
+| **0.0012 (default)** | **7.8%** | **94.9%** | **3.9%** |
+| 0.0006 | 5.9% | 93.6% | 5.1% |
+| 0.0002 | 3.0% | 90.8% | 7.9% |
+
+The loss with a lower cut-off sits on few slides, but there it is large: with 0.0002, three slides lose 28 to 46 points of healthy epithelium.
+
+## How good is it?
+
+Every nucleus was scored in 71 spots of 0.4–0.8 mm on annotated areas. A nucleus is right if it lies inside a region with the right name. Tumour and healthy epithelium: epithelial nuclei, mean over 31 slides. Alveolar and necrosis: area, 8 slides each.
+
+| | Tumour | Healthy epithelium | Healthy called tumour | Alveolar | Necrosis |
+|---|---|---|---|---|---|
+| **Default** | 87% | 95% | 4% | 82% | 85% |
+| **Default, section shifted by 20 µm** | 86% | 93% | 4% | | |
+| `--fast` | 86% | 83% | 4% | 89% | 85% |
+| IGNITE alone | 91% | 39% | 42% | 79% | 84% |
+
+Three whole biopsies, share of the annotated area with the right name. No healthy tissue was called tumour. Times on a Mac, with other jobs running:
+
+| | Tissue | Nuclei | Time | Tumour | Healthy epithelium | Alveolar | Necrosis |
+|---|---|---|---|---|---|---|---|
+| Biopsy A | 7.5 mm² | 33,000 | 71 min | 96% | not annotated | 67% | 88% |
+| Biopsy B | 9.6 mm² | 28,000 | 72 min | 90% | 85% | 97% | not annotated |
+| Biopsy C | 18.3 mm² | 122,000 | 4 h | 80% | 99% | not annotated | 70% |
+
+**Against the real panCK stain** (biopsy A, neighbouring section): 82% of the predicted tumour area is clearly panCK+, 49% of the healthy epithelium, 22% of the alveolar tissue, 15% of the stroma and 7% of the blood.
+
+## Limits
+
+- **The dangerous error is tumour called healthy.** It happens for example where many inflammatory or dying cells lie between the tumour cells. 7.8% of the tumour nuclei lie in a healthy region (mean of 31 slides), about 90% of it on 5 slides. On biopsy C, 8% of the annotated tumour area is called healthy, nearly all in one of nine outlines.
+- **The errors sit on few slides.** On 3 of 31 slides less than half of the tumour nuclei are right: the tumour is taken for macrophages (2 slides) or for healthy epithelium (1 slide). No setting that we tested repairs this.
+- **Necrosis:** one of the 8 slides is missed completely. Some fibrin is called necrosis, and loose cells next to the tissue often are.
+- **The epithelium regions are 10 µm broader on purpose.** 10% instead of 1% of the nuclei in annotated stroma lie inside one. This matters if immune cells are compared between tumour and stroma.
+- **The cut-off and the settings were chosen on the same slides** that the numbers come from.
+- **Not tested:** CUDA, SLURM, Linux, and a whole slide from start to finish with this version of the code. On the Mac, the regions of biopsies A, B and C were drawn again from saved nuclei, and a small box was predicted in full. Both gave the same result as before.
+
+## Where the evidence is
+
+The full evidence, all tests of the settings and the code that compares the models are in [he_toolbox](https://github.com/LukasHats/he_toolbox). Comments in the code that name `common/compare.py`, `pipeline/README.md` or "the README" mean the files there.
+
+## Licence
+
+The licence of our own code is not decided yet, so there is no LICENSE file. The weights have their own licences, see [above](#weights).

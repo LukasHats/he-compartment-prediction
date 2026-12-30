@@ -1,0 +1,25 @@
+# Results (their file names contain sample names)
+outputs/
+predictions/
+on_mif/
+*.geojson
+*_nuclei.csv
+*_ignite.npz
+*_summary.json
+*_transfer.json
+*.tmp
+
+# Model weights, everyone downloads their own
+data/
+weights/
+.check_setup_download/
+*.pth
+*.pt
+*.pt2
+*.model
+
+# Python
+__pycache__/
+
+# macOS
+.DS_Store

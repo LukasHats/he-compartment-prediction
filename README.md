@@ -92,23 +92,22 @@ Before the script computes or deletes anything, it makes sure that all three mod
 
 ## Container
 
-`container/` holds the recipe for an image with Python and all packages. The code and the weights are not in it, they are mounted. **The image is not published yet**, so everyone builds it (Docker, about 5 minutes for the CPU image):
+Two public images with Python and all packages, one for the CPU and one for NVIDIA GPUs. The code and the weights are not in them, they are mounted. Load the one you need, without a login:
 
 ```bash
-docker build --build-arg TORCH=cpu -t he-compartment-prediction:0.1.0-dev-cpu container      # 1.5 GB
-docker build --build-arg TORCH=cu126 -t he-compartment-prediction:0.1.0-dev-cuda container   # 7.3 GB, CUDA 12.6, only linux/amd64
-python container/check_image.py he-compartment-prediction:0.1.0-dev-cpu                      # packages, versions, nothing of ours inside
+docker pull ghcr.io/lukashats/he-compartment-prediction:0.1.0-rc1-cpu    # 0.5 GB to download, 1.7 GB on the disk
+docker pull ghcr.io/lukashats/he-compartment-prediction:0.1.0-rc1-cuda   # 3.9 GB to download, 7.3 GB on the disk, CUDA 12.6
 ```
 
-The CUDA image only exists for linux/amd64. On a Mac with an ARM chip, add `--platform linux/amd64` to its `docker build`.
+`rc` means a test version: it has not run on a GPU yet.
 
-**On GitHub**, a workflow builds and checks both images. It is started by hand: Actions > Container > Run workflow. The images are only published if "publish" is ticked and every check of both passes, and an existing version is never overwritten. Once they are published, nobody has to build them any more: `docker pull ghcr.io/lukashats/he-compartment-prediction:<version>-cpu`, or `-cuda`.
+**Both are for linux/amd64 only.** On a Mac with an ARM chip, `docker pull` and `docker run` need `--platform linux/amd64`, and the image runs emulated and slowly. There it is better to [build the CPU image yourself](#building-the-images).
 
 Run it, without internet and with everything read-only except `/tmp` and the output folder:
 
 ```bash
 docker run --rm --network none --read-only --tmpfs /tmp -e HOME=/tmp --user "$(id -u):$(id -g)" \
-    -v <repository>/pipeline:/code:ro -v <weights>:/weights:ro -v <slides>:/slides:ro -v <out>:/out he-compartment-prediction:0.1.0-dev-cpu \
+    -v <repository>/pipeline:/code:ro -v <weights>:/weights:ro -v <slides>:/slides:ro -v <out>:/out ghcr.io/lukashats/he-compartment-prediction:0.1.0-rc1-cpu \
     python /code/predict_he.py /slides/slide.ndpi --out /out --weights /weights --device cpu
 ```
 
@@ -116,14 +115,27 @@ With an NVIDIA GPU (**not tested yet**): the `-cuda` image, `--gpus all` and `--
 
 ```bash
 docker run --rm --gpus all --network none --read-only --tmpfs /tmp -e HOME=/tmp --user "$(id -u):$(id -g)" \
-    -v <repository>/pipeline:/code:ro -v <weights>:/weights:ro -v <slides>:/slides:ro -v <out>:/out he-compartment-prediction:0.1.0-dev-cuda \
+    -v <repository>/pipeline:/code:ro -v <weights>:/weights:ro -v <slides>:/slides:ro -v <out>:/out ghcr.io/lukashats/he-compartment-prediction:0.1.0-rc1-cuda \
     python /code/predict_he.py /slides/slide.ndpi --out /out --weights /weights --device cuda
 ```
 
 - All paths have to be absolute, and `<out>` has to exist. A file for `--crop` has to lie in a mounted folder.
 - The CPU image is for small boxes, and for drawing the regions again from saved nuclei. On a Mac it scored about 0.8 nuclei/s. IGNITE needs about 14 GB of memory in the container on the CPU (about 18 GB on the Mac without one), so give Docker more than 14 GB, better 20.
-- All packages are pinned in the lists in `container/`. If `pipeline/requirements.txt` changes, they have to be made again.
-- **Not tested yet:** the prediction in the CUDA image and on linux/amd64 (both images were built for it and their packages checked, emulated on a Mac), Apptainer, and a whole slide from start to finish. Tested on a Mac (linux/arm64): a small box of biopsy B gave the same nuclei and regions as on the CPU of the Mac without a container.
+- **Not tested yet:** the prediction in one of the published images or on linux/amd64, Apptainer, and a whole slide from start to finish. The published images were built and checked on GitHub, and the CPU image was also loaded and started on a Mac (emulated). Tested on a Mac with a CPU image built there (linux/arm64): a small box of biopsy B gave the same nuclei and regions as on the CPU of the Mac without a container.
+
+### Building the images
+
+The recipe is in `container/`. The CPU image takes about 5 minutes. To run your own image, put its name into the commands above. A CPU image built on a Mac with an ARM chip runs there without `--platform`.
+
+```bash
+docker build --build-arg TORCH=cpu -t he-compartment-prediction:0.1.0-dev-cpu container      # 1.7 GB, on a Mac with an ARM chip 1.5 GB
+docker build --build-arg TORCH=cu126 -t he-compartment-prediction:0.1.0-dev-cuda container   # 7.3 GB, CUDA 12.6, only linux/amd64
+python container/check_image.py he-compartment-prediction:0.1.0-dev-cpu                      # packages, versions, nothing of ours inside
+```
+
+On a Mac with an ARM chip, add `--platform linux/amd64` to the `docker build` of the CUDA image. All packages are pinned in the lists in `container/`. If `pipeline/requirements.txt` changes, they have to be made again.
+
+**On GitHub**, a workflow builds and checks both images. It is started by hand: Actions > Container > Run workflow. The images are only published if "publish" is ticked and every check of both passes. An existing version is never overwritten, so each publish needs a new version number, also if only one of the two uploads worked.
 
 ## Moving the regions to the mIF
 

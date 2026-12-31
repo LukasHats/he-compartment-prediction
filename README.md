@@ -121,7 +121,66 @@ docker run --rm --gpus all --network none --read-only --tmpfs /tmp -e HOME=/tmp 
 
 - All paths have to be absolute, and `<out>` has to exist. A file for `--crop` has to lie in a mounted folder.
 - The CPU image is for small boxes, and for drawing the regions again from saved nuclei. On a Mac it scored about 0.8 nuclei/s. IGNITE needs about 14 GB of memory in the container on the CPU (about 18 GB on the Mac without one), so give Docker more than 14 GB, better 20.
-- **Not tested yet:** the prediction in one of the published images or on linux/amd64, Apptainer, and a whole slide from start to finish. The published images were built and checked on GitHub, and the CPU image was also loaded and started on a Mac (emulated). Tested on a Mac with a CPU image built there (linux/arm64): a small box of biopsy B gave the same nuclei and regions as on the CPU of the Mac without a container.
+- **Tested on 2026-12-31:** a small box of biopsy B, on the CPU, in the published CPU image and in a CUDA image built from the same recipe, both for linux/amd64 and emulated on a Mac. Same nuclei and regions as without a container, 2 of 31,823 pixels differ.
+- **Not tested yet:** a GPU, Singularity/Apptainer, SLURM, and a whole slide from start to finish in a container.
+
+### On a SLURM cluster
+
+`slurm/predict_he.sh` predicts many slides, one job per slide (**not tested yet**). It needs SLURM and Singularity or Apptainer. The partition and the GPU request at its top are those of our cluster (Helix), change them for another one.
+
+The folders are an example. They should lie in a workspace, not in the home folder:
+
+```
+<workspace>/src/he-compartment-prediction/   this repository, with weights/ in it
+<workspace>/src/<slurm folder>/              your copy of predict_he.sh, slides.txt, logs/. Jobs are sent from here
+<workspace>/src/he_predictions/              the results
+```
+
+With these folders, the settings at the top of the script (repository, weights, results, image) need no change.
+
+**Once**, where there is internet (login node). The clone is needed because the image only holds the packages, not our code:
+
+```bash
+cd <workspace>/src && git clone https://github.com/LukasHats/he-compartment-prediction.git
+mkdir -p <slurm folder>/logs he-compartment-prediction/weights    # without logs/ the jobs fail without a message
+cd <slurm folder> && cp ../he-compartment-prediction/slurm/predict_he.sh .
+ls <H&E folder>/*.ndpi > slides.txt                               # one slide per line, <H&E folder> with its full path
+```
+
+Then the weights. Accept the [CytoFormer terms](#weights) first. Run this line alone, paste the Hugging Face token and press Enter. It is not shown:
+
+```bash
+read -rs T && export SINGULARITYENV_HF_TOKEN=$T
+```
+
+```bash
+singularity exec --cleanenv --no-home --pwd /code \
+    --bind "$PWD/../he-compartment-prediction/pipeline:/code:ro" --bind "$PWD/../he-compartment-prediction/weights:/weights" \
+    docker://ghcr.io/lukashats/he-compartment-prediction:0.1.0-rc1-cuda python check_setup.py --weights /weights --download
+unset T SINGULARITYENV_HF_TOKEN    # or sbatch hands the token to every job
+```
+
+This first command with the image also loads it (3.9 GB) into the Singularity cache, where the jobs find it.
+
+**Run**, from the slurm folder:
+
+```bash
+sbatch --array=<line> predict_he.sh                       # first only one slide, cat -n slides.txt shows the lines
+sbatch --array=1-$(wc -l < slides.txt)%4 predict_he.sh    # when it is finished: all, 4 at the same time
+```
+
+**Look:**
+
+```bash
+squeue --me
+ls ../he_predictions/*_summary.json | wc -l                          # finished slides
+sacct -j <job id> --format=JobID%20,State,ExitCode,Elapsed,MaxRSS    # time and memory, also of failed jobs
+```
+
+- **Something failed or ran out of time:** when no job is left, run the same command again. Finished slides are skipped, and a finished IGNITE map is used again. The nuclei start again from zero, so a job that ran out of time needs more of it: `sbatch --time=24:00:00 --array=...`.
+- **Options** of `predict_he.py` go to the end, for example `--tumour-cut 0.0006`. Then finished slides are not skipped.
+- **While jobs run or wait**, do not change `slides.txt` or the clone, and do not send the same slides a second time. Every job reads them when it starts.
+- Every slide needs its own file name, because the results are named after it.
 
 ### Building the images
 
@@ -222,7 +281,7 @@ Three whole biopsies, share of the annotated area with the right name. No health
 - **Necrosis:** one of the 8 slides is missed completely. Some fibrin is called necrosis, and loose cells next to the tissue often are.
 - **The epithelium regions are 10 µm broader on purpose.** 10% instead of 1% of the nuclei in annotated stroma lie inside one. This matters if immune cells are compared between tumour and stroma.
 - **The cut-off and the settings were chosen on the same slides** that the numbers come from.
-- **Not tested:** CUDA, SLURM, linux/amd64, and a whole slide from start to finish with this version of the code. On the Mac, the regions of biopsies A, B and C were drawn again from saved nuclei, and a small box was predicted in full. Both gave the same result as before. Linux was only tested on linux/arm64, in the [container](#container) on the Mac.
+- **Not tested:** CUDA, SLURM, and a whole slide from start to finish with this version of the code. On the Mac, the regions of biopsies A, B and C were drawn again from saved nuclei, and a small box was predicted in full. Both gave the same result as before. Linux was only tested with a small box, in the [container](#container) on the Mac.
 
 ## Where the evidence is
 

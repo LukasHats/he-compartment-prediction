@@ -17,7 +17,6 @@ import re
 import subprocess
 import sys
 import tarfile
-import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -93,25 +92,37 @@ def contents(image, words):
 
     history = subprocess.run(["docker", "history", "--no-trunc", image], capture_output=True, check=True).stdout
     yield from text("history", history)
-    with tempfile.TemporaryDirectory() as folder:
-        subprocess.run(["docker", "save", "-o", f"{folder}/image.tar", image], check=True)
-        with tarfile.open(f"{folder}/image.tar") as saved:
-            manifest = json.load(saved.extractfile("manifest.json"))[0]
-            yield from text("configuration", saved.extractfile(manifest["Config"]).read())
-            count = 0
-            for layer in manifest["Layers"]:
-                with tarfile.open(fileobj=saved.extractfile(layer)) as files:
-                    for file in files:
-                        yield from text(f"name of {file.name}", f"/{file.name}".encode())
-                        if not file.isfile():
-                            continue
-                        count += 1
-                        content = files.extractfile(file).read()
-                        yield from text(file.name, content)
-                        if hashlib.sha256(content).digest() in ours:
-                            yield f"{file.name}: is {ours[hashlib.sha256(content).digest()]} of pipeline/"
-                        if file.name.endswith(DATA) and len(content) > 100_000:  # small ones: .pth files of Python, test images
-                            yield f"{file.name}: weights or a slide?"
+    # docker save is read while it comes, so this script writes no copy of the image (Docker itself does for that time, in its own folder). manifest.json comes last: it says what is a layer and what the configuration.
+    texts, layers, count = {}, set(), 0
+    save = subprocess.Popen(["docker", "save", image], stdout=subprocess.PIPE)
+    with save, tarfile.open(fileobj=save.stdout, mode="r|") as saved:
+        for part in saved:
+            if not part.isfile():
+                continue
+            blob = saved.extractfile(part)
+            if blob.peek(1)[:1] in (b"{", b"["):
+                texts[part.name] = blob.read()
+                continue
+            layers.add(part.name)
+            with tarfile.open(fileobj=blob, mode="r|*") as files:  # Docker saves layers with or without compression
+                for file in files:
+                    yield from text(f"name of {file.name}", f"/{file.name}".encode())
+                    if not file.isfile():
+                        continue
+                    count += 1
+                    content = files.extractfile(file).read()
+                    yield from text(file.name, content)
+                    if hashlib.sha256(content).digest() in ours:
+                        yield f"{file.name}: is {ours[hashlib.sha256(content).digest()]} of pipeline/"
+                    if file.name.endswith(DATA) and len(content) > 100_000:  # small ones: .pth files of Python, test images
+                        yield f"{file.name}: weights or a slide?"
+        save.stdout.read()  # the padding at the end, otherwise docker save ends with an error
+    if save.returncode:
+        sys.exit(f"docker save: exit code {save.returncode}")
+    manifest = json.loads(texts["manifest.json"])[0]
+    yield from text("configuration", texts[manifest["Config"]])
+    if not_searched := set(manifest["Layers"]) - layers:
+        sys.exit(f"layers that were not searched: {not_searched}")
     print(f"{len(manifest['Layers'])} layers, {count} files searched")
 
 

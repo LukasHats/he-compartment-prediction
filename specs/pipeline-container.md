@@ -1,6 +1,6 @@
 # Spec: script options and container for the H&E prediction
 
-Status: APPROVED by the user on 2026-12-29, all three decisions as proposed. **Stage 1 is done and accepted by the user (2026-12-30), commit `0e4efce` of `he_toolbox`, pushed.** **Stage 1b is done and pushed (2026-12-30), commit `66efd1b`.** The fixes in `safe-runs.md` are done and pushed (2026-12-30), commit `438afb3`. **Stage 2a (container on the Mac) passed all its checks on 2026-12-30, see "Result of stage 2a".** Next: stage 2b, the workflow on GitHub. Stage 2 changed on 2026-12-29 (CUDA image and publishing, agreed by the user in a side chat); decisions 4 and 5 settled the same day: the prediction gets its own private repository `he-compartment-prediction` (new stage 1b). Open: decision 6, needed before the first publish.
+Status: APPROVED by the user on 2026-12-29, all three decisions as proposed. **Stage 1 is done and accepted by the user (2026-12-30), commit `0e4efce` of `he_toolbox`, pushed.** **Stage 1b is done and pushed (2026-12-30), commit `66efd1b`.** The fixes in `safe-runs.md` are done and pushed (2026-12-30), commit `438afb3`. **Stage 2a (container on the Mac) passed all its checks on 2026-12-30, see "Result of stage 2a".** **Stage 2b: the workflow is ready and reviewed (2026-12-30), it has not run on GitHub yet.** Stage 2 changed on 2026-12-29 (CUDA image and publishing, agreed by the user in a side chat); decisions 4 and 5 settled the same day: the prediction gets its own private repository `he-compartment-prediction` (new stage 1b). Open: decision 6, needed before the first publish.
 
 `he_toolbox` is public and `he-compartment-prediction` may become public later: no sample names, local paths or personal details in this file or in anything it produces for either repository.
 
@@ -104,10 +104,31 @@ Checks 10 to 16 passed. The review found three gaps in `container/check_image.py
 - **Check 14:** the box of B in full gives the same 567 nuclei and 29 regions in the container as on the Mac CPU, with the same class on all 31,823 tissue pixels. The largest difference in the tumour share of a nucleus is 0.000076. Against the GPU of the Mac 99.8% of the pixels are the same, and 2 of 567 nuclei change the side of the cut-off.
 - **Not tested:** the CUDA image (only its package list), linux/amd64, Apptainer, a whole slide from start to finish.
 
-**For 2b:**
+Commit `54c3834`.
 
-- `check_image.py` writes a second full copy of the image to the disk. For the CUDA image this may be too much for a GitHub machine.
+#### Details for stage 2b (2026-12-30, orchestrator)
+
+They only make points 11 to 13 exact and change no decision. The user started 2b on 2026-12-30.
+
+- **Files:** `.github/workflows/container.yml`, `container/check_image.py`, the section "Container" in `README.md`. The recipe and the package lists only change if a build for linux/amd64 needs it.
+- **Started by hand only** (`workflow_dispatch`), with two inputs: the version (default `0.1.0-rc1`) and whether to publish, **which is off by default.** So the first run builds and checks both images without publishing anything, and the publish is a second run after the user's OK.
+- **What is published is what was checked:** the same image, not a second build. Nothing is published if any check of either image fails. A tag that exists already is never overwritten.
+- **Rights:** only GitHub's built-in token, only `contents: read` and `packages: write`, no other secret. No action of third parties except GitHub's own, pinned by commit.
+- **Labels** set at build: the version and the commit.
+- **Disk:** GitHub's standard machine guarantees only 14 GB. `check_image.py` may therefore not write a second copy of the image to the disk.
+- **Before the push** both variants are built once for linux/amd64 on the Mac with our own builder and checked with `check_image.py`, so that problems show up here and not on GitHub. This runs emulated, so the models are not run.
+- **Results** go to `outputs/stage2b/`.
+- **What the user does on GitHub:** start the workflow under "Actions", and after the first publish set the package to public in its settings, if decision 6 says so. A new package is private at first. **The repository does not have to be public:** the visibility of the image is separate from it (GitHub's documentation, read on 2026-12-30). A push of a workflow file needs a GitHub login that is allowed to change workflows.
 - The repository is private, so the builds count against the free minutes of the account.
+
+**State before the push (2026-12-30).** Both images were built for linux/amd64 on the Mac and pass `check_image.py`: CPU 1.69 GB (0.51 GB to download), CUDA 7.28 GB (3.90 GB), `torch.version.cuda` is `None` and `12.6`. The review was clean. Known points:
+
+- **Disk:** while the CUDA image is checked, Docker itself writes a full copy of it, 14.6 GB in total. So the workflow first deletes the Android tools of the machine, which nothing here uses.
+- **First run with publish off:** the step "Look for the two tags" has to say "is free" twice. If GitHub answers "denied" for a package that does not exist yet, that step stops a publish and has to be changed first.
+- **A half-finished publish uses up its version:** if the second push fails, the first tag stays, and the next try needs a new number.
+- **Keep the repository private until decision 6 is made.** GitHub's documentation is not clear on whether a new package is always private or takes over the visibility of the repository.
+- `check_image.py` does not search the build attestations that Docker's newer image store adds. The workflow uses the classic store, which has none.
+- After the first publish, the README has to say that the images are published, and whether `docker pull` needs a login.
 
 ## What must stay the same
 

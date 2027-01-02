@@ -204,7 +204,7 @@ In the VALIS environment, with the registration that VALIS saved:
 python pipeline/geojson_to_mif.py predictions/<slide>.geojson --registrar <file>.pickle --sample <imageid> --out on_mif
 ```
 
-**The mIF has to be the reference image of the registration.** The script takes the reference image as the mIF and does not check it: with the H&E as reference, the coordinates are wrong and there is no error.
+**The mIF has to be the reference image of the registration.** With the H&E as reference the script stops with an error.
 
 | Option | Meaning |
 |---|---|
@@ -216,11 +216,11 @@ python pipeline/geojson_to_mif.py predictions/<slide>.geojson --registrar <file>
 
 **Output**
 - `<sample>.geojson`: the regions in mIF pixels. Opens in QuPath.
-- `<sample>_transfer.json`: the registration that was used and the number of regions.
+- `<sample>_transfer.json`: the registration that was used and the number of regions, or the reason why there are none.
 
-It stops if the sample has no usable registration or fewer than 20 matches, and with `--registration` also if another H&E was registered.
+Without a usable registration, or with fewer than 20 matches, it ends with exit code 3 and writes only the reason. With `--registration` it stops with an error if another H&E was registered.
 
-**Tested on biopsy A:** 458 of 459 regions moved in 12 s, 4 repaired. Cropped and mirrored registrations were only tested with a made-up transform.
+**Tested on biopsy A:** 458 of 459 regions moved in 12 s, 4 repaired. **Cropped and mirrored H&E**, made from one real pair: 200 known points each landed a median of 4.7 µm (cropped) and 6.1 µm (mirrored) from where they should be. An H&E that is mirrored and also cropped at the left or top was not tested.
 
 ## `carcinoma` is not the hand-drawn `tumor`
 

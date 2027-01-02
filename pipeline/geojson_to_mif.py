@@ -4,7 +4,7 @@
     python pipeline/geojson_to_mif.py predictions/<slide>.geojson --registration <valis results>/<sample> --out on_mif
 
 --registration is the folder that run_valis.py --variants (TSPC_NSCLC_ICB) writes per sample. best_run.json in there
-names the registration to use; a sample without a usable one stops here. For a registration made in another way:
+names the registration to use. For a registration made in another way:
 
     python pipeline/geojson_to_mif.py <slide>.geojson --registrar <run>_registrar.pickle --sample <sample> --out on_mif
                                       [--crop <slide>_autocrop.json]
@@ -14,6 +14,7 @@ pixels of the H&E crop -> VALIS (rigid + non-rigid) -> repair outlines that cros
 
 Output: <out>/<sample>.geojson, the name that transfer_geojson_adata expects (sample = imageid of the mIF cells), and
 <out>/<sample>_transfer.json with the registration that was used, its error and the number of regions.
+Without a usable registration or with too few matches: exit code 3, and only <sample>_transfer.json with the reason.
 """
 
 import argparse
@@ -28,14 +29,29 @@ from shapely.geometry import box, mapping, shape
 
 EDGE_UM = 20  # longest straight edge that is moved without extra points
 MIN_MATCHES = 20  # rigid check of run_valis.py: with fewer matches the registration is not reliable
+NO_REGIONS = 3  # exit code without a reliable registration, as in run_valis.py: a result, not a technical error
 
 
-def chosen_run(folder):
+def write_json(file, content):
+    temporary = file.with_name(f"{file.name}.tmp")  # a half-written file never has the final name
+    temporary.write_text(json.dumps(content))
+    temporary.replace(file)
+
+
+def no_regions(out, sample, reason):
+    """Ends the script without regions, but with the reason in <sample>_transfer.json."""
+    print(f"{sample}: {reason}", file=sys.stderr)
+    out.mkdir(parents=True, exist_ok=True)
+    write_json(out / f"{sample}_transfer.json", {"sample": sample, "reason": reason})
+    sys.exit(NO_REGIONS)
+
+
+def chosen_run(folder, out, sample):
     """Registrar, H&E slide, crop box and error of the best run of run_valis.py --variants."""
     best = json.loads((folder / "best_run.json").read_text())
-    run = best.get("best_run")
-    if not run:
-        sys.exit(f"{folder.name}: no usable registration: {best.get('reason', 'no best run')}")
+    run = best["best_run"]
+    if run is None:
+        no_regions(out, sample, f"no usable registration: {best['reason']}")
     settings = json.loads((folder / run / "run_settings.json").read_text())
     registered = settings.get("he_registered", settings["he"])
     crop = None if registered == settings["he"] else folder / "he_crop" / Path(registered).name.replace(".ome.tiff", ".json")
@@ -75,25 +91,27 @@ def main():
     if args.registrar and not args.sample:
         parser.error("--registrar needs --sample")
 
+    sample = args.sample or args.registration.name
     pickle, crop_file, info = args.registrar, args.crop, {}
     if args.registration:
-        pickle, he_name, crop_file, info = chosen_run(args.registration)
+        pickle, he_name, crop_file, info = chosen_run(args.registration, args.out, sample)
         if he_name != args.geojson.stem:
             sys.exit(f"{args.registration.name}: registered with the H&E {he_name}, but the regions are from {args.geojson.stem}")
     crop = json.loads(crop_file.read_text()) if crop_file else None
-    sample = args.sample or args.registration.name
     data = json.loads(args.geojson.read_text())
 
     from valis import registration  # takes long, so only after the checks above
     try:
         registrar = registration.load_registrar(str(pickle))
         mif = registrar.get_ref_slide()
+        if mif.is_rgb:
+            sys.exit(f"{sample}: the reference image of the registration is an RGB image, so it is the H&E. Register again with the mIF as reference")
         others = [s for s in registrar.slide_dict.values() if s.name != mif.name]
         if len(others) != 1:
             sys.exit(f"{sample}: expected one H&E and one mIF image in the registration, found {len(others) + 1} images")
         he, matches = others[0], len(others[0].xy_matched_to_prev)
         if matches < MIN_MATCHES:
-            sys.exit(f"{sample}: only {matches} matches between H&E and mIF, the registration is not reliable")
+            no_regions(args.out, sample, f"only {matches} matches between H&E and mIF, the registration is not reliable")
         moved, crossing = move([shape(f["geometry"]) for f in data["features"]], he, mif, crop)
     finally:
         registration.kill_jvm()
@@ -102,9 +120,7 @@ def main():
     args.out.mkdir(parents=True, exist_ok=True)
     info = {"sample": sample, "he": args.geojson.stem, "registrar": str(pickle), **info, "rigid_matches": matches, "crop": crop, "regions_he": len(moved), "regions_mif": len(features), "repaired": crossing}
     for ending, content in ((".geojson", {**data, "features": features}), ("_transfer.json", info)):
-        temporary = args.out / f"{sample}{ending}.tmp"  # a half-written file never has the final name
-        temporary.write_text(json.dumps(content))
-        temporary.replace(args.out / f"{sample}{ending}")
+        write_json(args.out / f"{sample}{ending}", content)
     print(f"{sample}: {len(features)} of {len(moved)} regions lie on the mIF, {crossing} outlines repaired, {matches} matches -> {args.out / sample}.geojson")
 
 
